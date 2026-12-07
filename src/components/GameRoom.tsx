@@ -603,7 +603,6 @@ export const GameRoom: React.FC<GameRoomProps> = ({
   const [bookOpen, setBookOpen] = useState(false);
   const [isSleeping, setIsSleeping] = useState(false);
   const [isSitting, setIsSitting] = useState(false);
-  const [showSurpriseBanner, setShowSurpriseBanner] = useState(false);
   const [showMenuHelp, setShowMenuHelp] = useState(false);
   const [pcMode, setPcMode] = useState<"none" | "os-select" | "boot-anim" | "letter">("none");
 
@@ -3346,12 +3345,8 @@ export const GameRoom: React.FC<GameRoomProps> = ({
       if (startedRef.current && !bedroomSurpriseTriggeredRef.current && p.z < -12.35) {
         bedroomSurpriseTriggeredRef.current = true;
         surpriseTriggerRef.current = performance.now();
-        soundFx.playCelebrate();
+        soundFx.playSurprisePop();
         spawnSurpriseConfetti();
-        setShowSurpriseBanner(true);
-        window.setTimeout(() => {
-          setShowSurpriseBanner(false);
-        }, 5500);
       }
 
       if (pcModeRef.current !== "none") {
@@ -3765,40 +3760,6 @@ export const GameRoom: React.FC<GameRoomProps> = ({
             >
               Hajratul Aswat · 18th Edition
             </div>
-          </div>
-        </div>
-      )}
-
-      {/* Surprise Banner when entering the Bedroom for the first time */}
-      {started && showSurpriseBanner && (
-        <div
-          style={{
-            position: "fixed",
-            top: "max(18px, env(safe-area-inset-top))",
-            left: 0,
-            right: 0,
-            display: "flex",
-            justifyContent: "center",
-            zIndex: 48,
-            pointerEvents: "none",
-          }}
-        >
-          <div
-            className="modal-pop"
-            style={{
-              padding: "10px 22px",
-              borderRadius: 999,
-              background: "linear-gradient(90deg, rgba(244, 114, 182, 0.94), rgba(251, 146, 60, 0.94))",
-              border: "1.5px solid rgba(255, 255, 255, 0.78)",
-              color: "#ffffff",
-              fontSize: "clamp(12px, 2.6vw, 15px)",
-              fontWeight: 800,
-              letterSpacing: "0.02em",
-              boxShadow: "0 14px 36px rgba(0, 0, 0, 0.42)",
-              whiteSpace: "nowrap",
-            }}
-          >
-            SURPRISEEEE! Happy 18th Birthday, Hajratul Aswat!
           </div>
         </div>
       )}

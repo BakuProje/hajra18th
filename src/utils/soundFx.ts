@@ -78,6 +78,90 @@ class GameSoundFx {
     });
   }
 
+  /** Birthday party-popper "POP!" + sparkling confetti crackle bursts */
+  playSurprisePop() {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // 1. Punchy party-popper bass thump
+    const thumpOsc = ctx.createOscillator();
+    const thumpGain = ctx.createGain();
+    thumpOsc.type = "triangle";
+    thumpOsc.frequency.setValueAtTime(220, now);
+    thumpOsc.frequency.exponentialRampToValueAtTime(48, now + 0.12);
+    thumpGain.gain.setValueAtTime(0.42, now);
+    thumpGain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+    thumpOsc.connect(thumpGain);
+    thumpGain.connect(ctx.destination);
+    thumpOsc.start(now);
+    thumpOsc.stop(now + 0.15);
+
+    // 2. Crisp air-pop noise burst
+    const popDur = 0.18;
+    const popBuf = ctx.createBuffer(1, Math.floor(ctx.sampleRate * popDur), ctx.sampleRate);
+    const popData = popBuf.getChannelData(0);
+    for (let i = 0; i < popData.length; i++) {
+      popData[i] = (Math.random() * 2 - 1) * Math.exp(-i / (ctx.sampleRate * 0.045));
+    }
+    const popNoise = ctx.createBufferSource();
+    popNoise.buffer = popBuf;
+    const popFilter = ctx.createBiquadFilter();
+    popFilter.type = "bandpass";
+    popFilter.frequency.setValueAtTime(2400, now);
+    popFilter.frequency.exponentialRampToValueAtTime(700, now + popDur);
+    popFilter.Q.setValueAtTime(0.75, now);
+    const popGain = ctx.createGain();
+    popGain.gain.setValueAtTime(0.45, now);
+    popGain.gain.exponentialRampToValueAtTime(0.001, now + popDur);
+    popNoise.connect(popFilter);
+    popFilter.connect(popGain);
+    popGain.connect(ctx.destination);
+    popNoise.start(now);
+    popNoise.stop(now + popDur);
+
+    // 3. Sparkling confetti crackle bursts ("percikan")
+    const crackleLen = Math.floor(ctx.sampleRate * 0.028);
+    const crackleBuf = ctx.createBuffer(1, crackleLen, ctx.sampleRate);
+    const crackleData = crackleBuf.getChannelData(0);
+    for (let i = 0; i < crackleLen; i++) {
+      crackleData[i] = (Math.random() * 2 - 1) * Math.exp(-i / (ctx.sampleRate * 0.007));
+    }
+    for (let c = 0; c < 18; c++) {
+      const t = now + 0.035 + Math.pow(c / 18, 1.15) * 0.88 + Math.random() * 0.04;
+      const src = ctx.createBufferSource();
+      src.buffer = crackleBuf;
+      const hp = ctx.createBiquadFilter();
+      hp.type = "highpass";
+      hp.frequency.setValueAtTime(2400 + Math.random() * 3800, t);
+      const cg = ctx.createGain();
+      const peak = (0.14 + Math.random() * 0.14) * (1 - c * 0.032);
+      cg.gain.setValueAtTime(Math.max(0.03, peak), t);
+      cg.gain.exponentialRampToValueAtTime(0.001, t + 0.028);
+      src.connect(hp);
+      hp.connect(cg);
+      cg.connect(ctx.destination);
+      src.start(t);
+      src.stop(t + 0.03);
+    }
+
+    // 4. Quick celebratory glitter chord shimmer
+    [587.33, 739.99, 880, 1174.66].forEach((freq, idx) => {
+      const t = now + 0.04 + idx * 0.055;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(freq, t);
+      osc.frequency.exponentialRampToValueAtTime(freq * 1.02, t + 0.28);
+      g.gain.setValueAtTime(0.06, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.3);
+    });
+  }
+
   playBlow() {
     const ctx = this.ensureCtx();
     if (!ctx) return;
