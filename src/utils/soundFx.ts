@@ -1,7 +1,17 @@
 // Lightweight Web Audio API sound effects (zero extra assets required, Android & Desktop safe)
 class GameSoundFx {
   private ctx: AudioContext | null = null;
+  private confettiAudio: HTMLAudioElement | null = null;
   public muted = false;
+
+  constructor() {
+    if (typeof window !== "undefined") {
+      const audio = new Audio("/confetti-pop-sound-effect.mp3");
+      audio.preload = "auto";
+      audio.volume = 0.9;
+      this.confettiAudio = audio;
+    }
+  }
 
   private ensureCtx(): AudioContext | null {
     if (this.muted || typeof window === "undefined") return null;
@@ -78,8 +88,25 @@ class GameSoundFx {
     });
   }
 
-  /** Birthday party-popper "POP!" + sparkling confetti crackle bursts */
+  /** Plays the uploaded confetti-pop-sound-effect.mp3 upon bedroom entry (with Web Audio fallback) */
   playSurprisePop() {
+    if (this.muted || typeof window === "undefined") return;
+    if (this.confettiAudio) {
+      try {
+        this.confettiAudio.currentTime = 0;
+        const p = this.confettiAudio.play();
+        if (p && typeof p.catch === "function") {
+          p.catch(() => this.playSurprisePopSynth());
+        }
+        return;
+      } catch {
+        // fallback below
+      }
+    }
+    this.playSurprisePopSynth();
+  }
+
+  private playSurprisePopSynth() {
     const ctx = this.ensureCtx();
     if (!ctx) return;
     const now = ctx.currentTime;
