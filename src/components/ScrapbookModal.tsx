@@ -16,39 +16,57 @@ const BOOK_PAGES = [
   "/photos/book_p6.jpg",
 ];
 
-// Step 0 = Closed Front Cover, 1..6 = Open Spread Pages 1..6, 7 = Closed Back Cover
+const ALL_BOOK_ASSETS = [BOOK_COVER_SRC, BOOK_BACK_SRC, ...BOOK_PAGES];
 const MAX_STEP = BOOK_PAGES.length + 1;
 
+let assetsPreloaded = false;
+const preloadedImages: HTMLImageElement[] = [];
+
+/** Pre-fetch and decode every scrapbook image into bitmap memory for stutter-free page turns */
+export function preloadScrapbookAssets(): void {
+  if (assetsPreloaded || typeof window === "undefined") return;
+  assetsPreloaded = true;
+  for (const src of ALL_BOOK_ASSETS) {
+    const img = new Image();
+    img.decoding = "async";
+    img.src = src;
+    if (typeof img.decode === "function") {
+      img.decode().catch(() => {});
+    }
+    preloadedImages.push(img);
+  }
+}
+
 interface PageFlipState {
+  id: number;
   fromStep: number;
   toStep: number;
   dir: "next" | "prev";
 }
 
-// Renders either the left 50% or right 50% of a 2-page 16:9 panoramic spread photo seamlessly
+// Fast GPU-promoted half-spread page (zero heavy dynamic box-shadows mid-animation)
 const SpreadHalfPage: React.FC<{
   src: string;
   side: "left" | "right";
   alt?: string;
-}> = ({ src, side, alt = "" }) => (
+}> = React.memo(({ src, side, alt = "" }) => (
   <div
     style={{
       width: "100%",
       height: "100%",
       background: "#fffaf2",
-      borderRadius: side === "left" ? "10px 3px 3px 10px" : "3px 10px 10px 3px",
+      borderRadius: side === "left" ? "10px 2px 2px 10px" : "2px 10px 10px 2px",
       overflow: "hidden",
       position: "relative",
-      boxShadow:
-        side === "left"
-          ? "inset -18px 0 26px rgba(70, 30, 48, 0.22), inset 3px 0 10px rgba(255,255,255,0.6)"
-          : "inset 18px 0 26px rgba(70, 30, 48, 0.22), inset -3px 0 10px rgba(255,255,255,0.6)",
+      contain: "layout paint",
     }}
   >
     <img
       src={src}
       alt={alt}
       draggable={false}
+      decoding="sync"
+      loading="eager"
       style={{
         position: "absolute",
         top: 0,
@@ -58,10 +76,26 @@ const SpreadHalfPage: React.FC<{
         maxWidth: "none",
         objectFit: "fill",
         display: "block",
+        pointerEvents: "none",
+      }}
+    />
+    {/* Lightweight spine crease vignette */}
+    <div
+      style={{
+        position: "absolute",
+        top: 0,
+        bottom: 0,
+        [side === "left" ? "right" : "left"]: 0,
+        width: "22px",
+        background:
+          side === "left"
+            ? "linear-gradient(270deg, rgba(55, 20, 36, 0.24), transparent)"
+            : "linear-gradient(90deg, rgba(55, 20, 36, 0.24), transparent)",
+        pointerEvents: "none",
       }}
     />
   </div>
-);
+));
 
 export const ScrapbookModal: React.FC<ScrapbookModalProps> = ({ onClose }) => {
   const [currentStep, setCurrentStep] = useState(0);
@@ -70,19 +104,30 @@ export const ScrapbookModal: React.FC<ScrapbookModalProps> = ({ onClose }) => {
   const [backFlipped, setBackFlipped] = useState(false);
   const [backAnimating, setBackAnimating] = useState(false);
   const [pageFlip, setPageFlip] = useState<PageFlipState | null>(null);
-  const [pageFlipActive, setPageFlipActive] = useState(false);
 
   const lockRef = useRef(false);
+  const flipSeqRef = useRef(0);
   const timerRef = useRef<number | null>(null);
   const dragStartRef = useRef<{ x: number; y: number } | null>(null);
 
   useEffect(() => {
+    preloadScrapbookAssets();
     return () => {
       if (timerRef.current) window.clearTimeout(timerRef.current);
     };
   }, []);
 
   const isBusy = coverAnimating || backAnimating || pageFlip !== null || lockRef.current;
+
+  const finishPageFlip = useCallback((toStep: number) => {
+    if (timerRef.current) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    setCurrentStep(toStep);
+    setPageFlip(null);
+    lockRef.current = false;
+  }, []);
 
   const goToNext = useCallback(() => {
     if (isBusy || currentStep >= MAX_STEP) return;
@@ -98,7 +143,7 @@ export const ScrapbookModal: React.FC<ScrapbookModalProps> = ({ onClose }) => {
       timerRef.current = window.setTimeout(() => {
         setCoverAnimating(false);
         lockRef.current = false;
-      }, 640);
+      }, 420);
       return;
     }
 
@@ -113,29 +158,17 @@ export const ScrapbookModal: React.FC<ScrapbookModalProps> = ({ onClose }) => {
       timerRef.current = window.setTimeout(() => {
         setBackAnimating(false);
         lockRef.current = false;
-      }, 640);
+      }, 420);
       return;
     }
 
     lockRef.current = true;
     soundFx.playPageFlip();
     const nextStep = currentStep + 1;
-    setPageFlip({ fromStep: currentStep, toStep: nextStep, dir: "next" });
-    setPageFlipActive(false);
-
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        setPageFlipActive(true);
-      });
-    });
-
-    timerRef.current = window.setTimeout(() => {
-      setCurrentStep(nextStep);
-      setPageFlip(null);
-      setPageFlipActive(false);
-      lockRef.current = false;
-    }, 520);
-  }, [currentStep, isBusy]);
+    const id = ++flipSeqRef.current;
+    setPageFlip({ id, fromStep: currentStep, toStep: nextStep, dir: "next" });
+    timerRef.current = window.setTimeout(() => finishPageFlip(nextStep), 340);
+  }, [currentStep, finishPageFlip, isBusy]);
 
   const goToPrev = useCallback(() => {
     if (isBusy || currentStep <= 0) return;
@@ -151,7 +184,7 @@ export const ScrapbookModal: React.FC<ScrapbookModalProps> = ({ onClose }) => {
       timerRef.current = window.setTimeout(() => {
         setBackAnimating(false);
         lockRef.current = false;
-      }, 640);
+      }, 420);
       return;
     }
 
@@ -166,29 +199,17 @@ export const ScrapbookModal: React.FC<ScrapbookModalProps> = ({ onClose }) => {
       timerRef.current = window.setTimeout(() => {
         setCoverAnimating(false);
         lockRef.current = false;
-      }, 640);
+      }, 420);
       return;
     }
 
     lockRef.current = true;
     soundFx.playPageFlip();
     const prevStep = currentStep - 1;
-    setPageFlip({ fromStep: currentStep, toStep: prevStep, dir: "prev" });
-    setPageFlipActive(false);
-
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        setPageFlipActive(true);
-      });
-    });
-
-    timerRef.current = window.setTimeout(() => {
-      setCurrentStep(prevStep);
-      setPageFlip(null);
-      setPageFlipActive(false);
-      lockRef.current = false;
-    }, 520);
-  }, [currentStep, isBusy]);
+    const id = ++flipSeqRef.current;
+    setPageFlip({ id, fromStep: currentStep, toStep: prevStep, dir: "prev" });
+    timerRef.current = window.setTimeout(() => finishPageFlip(prevStep), 340);
+  }, [currentStep, finishPageFlip, isBusy]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -231,21 +252,29 @@ export const ScrapbookModal: React.FC<ScrapbookModalProps> = ({ onClose }) => {
         ? BOOK_PAGES[pageFlip.fromStep - 1]
         : leftPhoto;
 
+  // Standing upright vertically (rotateX(0deg)), matching Ref Image 1 & Video
   const containerShift =
     currentStep === 0 && !coverFlipped
-      ? "translateX(-25%) rotateX(5deg)"
+      ? "translateX(-25%) rotateY(-2deg)"
       : currentStep === MAX_STEP && backFlipped
-        ? "translateX(25%) rotateX(5deg)"
-        : "translateX(0%) rotateX(8deg)";
+        ? "translateX(25%) rotateY(2deg)"
+        : "translateX(0%) rotateY(-2deg)";
 
   const showOpenBase = currentStep >= 1 || coverAnimating;
-  const isSpreadFullyOpen =
-    currentStep >= 1 &&
-    currentStep <= BOOK_PAGES.length &&
-    !coverAnimating &&
-    !backAnimating;
+  const showOpenWings =
+    (currentStep >= 1 && currentStep <= BOOK_PAGES.length) ||
+    coverAnimating ||
+    backAnimating;
   const hideRightForBackClose = currentStep === MAX_STEP || backAnimating;
   const backCoverOnTop = backFlipped || backAnimating;
+  const rightFanCount = Math.max(
+    0,
+    Math.min(3, BOOK_PAGES.length - (pageFlip?.dir === "next" ? pageFlip.toStep : currentStep))
+  );
+  const leftFanCount = Math.max(
+    0,
+    Math.min(2, (pageFlip?.dir === "prev" ? pageFlip.toStep : currentStep) - 1)
+  );
 
   return (
     <div
@@ -255,12 +284,12 @@ export const ScrapbookModal: React.FC<ScrapbookModalProps> = ({ onClose }) => {
         inset: 0,
         zIndex: 60,
         background:
-          "radial-gradient(circle at 50% 45%, rgba(28, 16, 26, 0.88) 0%, rgba(10, 6, 12, 0.94) 100%)",
+          "radial-gradient(circle at 50% 45%, rgba(28, 16, 26, 0.86) 0%, rgba(10, 6, 12, 0.93) 100%)",
         display: "flex",
         flexDirection: "column",
         alignItems: "center",
         justifyContent: "center",
-        padding: "10px 24px",
+        padding: "10px 26px",
         userSelect: "none",
         touchAction: "pan-y",
       }}
@@ -280,6 +309,37 @@ export const ScrapbookModal: React.FC<ScrapbookModalProps> = ({ onClose }) => {
         }
       }}
     >
+      {/* Pure GPU keyframe page-turn animations aligning flush with ±9deg V-open standing pages */}
+      <style>{`
+        @keyframes sbFlipNext {
+          0%   { transform: translate3d(0, 0, 12px) rotateY(-9deg); }
+          50%  { transform: translate3d(0, 0, 20px) rotateY(-90deg); }
+          100% { transform: translate3d(0, 0, 12px) rotateY(-171deg); }
+        }
+        @keyframes sbFlipPrev {
+          0%   { transform: translate3d(0, 0, 12px) rotateY(-171deg); }
+          50%  { transform: translate3d(0, 0, 20px) rotateY(-90deg); }
+          100% { transform: translate3d(0, 0, 12px) rotateY(-9deg); }
+        }
+      `}</style>
+
+      {/* Hidden pre-decoded image deck so swapping spread srcs has 0ms decode stutter */}
+      <div
+        aria-hidden="true"
+        style={{
+          position: "fixed",
+          width: "1px",
+          height: "1px",
+          opacity: 0.001,
+          overflow: "hidden",
+          pointerEvents: "none",
+        }}
+      >
+        {ALL_BOOK_ASSETS.map((src) => (
+          <img key={src} src={src} alt="" decoding="sync" loading="eager" />
+        ))}
+      </div>
+
       {/* Top-Right Close X Button (ONLY way to close Book Modal) */}
       <button
         type="button"
@@ -310,12 +370,12 @@ export const ScrapbookModal: React.FC<ScrapbookModalProps> = ({ onClose }) => {
         ×
       </button>
 
-      {/* 3D Book Stage angled slightly like Ref Image 3 */}
+      {/* Upright Standing 3D Book Stage (Ref Image 1 & HeyTML Video) */}
       <div
         style={{
-          width: "min(80vw, calc(69dvh * 1.74), 780px)",
-          aspectRatio: "16 / 9.2",
-          perspective: "1900px",
+          width: "min(84vw, calc(74dvh * 1.58), 760px)",
+          aspectRatio: "16 / 10.1",
+          perspective: "1750px",
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
@@ -331,122 +391,153 @@ export const ScrapbookModal: React.FC<ScrapbookModalProps> = ({ onClose }) => {
             height: "100%",
             transformStyle: "preserve-3d",
             transform: containerShift,
-            transition: "transform 620ms cubic-bezier(0.28, 0.84, 0.32, 1)",
+            transition: "transform 420ms cubic-bezier(0.22, 0.88, 0.32, 1)",
             willChange: "transform",
           }}
         >
-          {/* ================= PROTRUDING PINK HARDCOVER WINGS & STACKED PAGES (Ref Image 3) ================= */}
-          {isSpreadFullyOpen && (
+          {/* ================= PROTRUDING PINK HARDCOVER WINGS (Persists smoothly across flips) ================= */}
+          {showOpenWings && (
             <>
-              {/* Outer Pink Hardcover Backing extending left & right like Ref Image 3 */}
+              {/* Left Pink Hardcover Board Wing extending left */}
               <div
                 style={{
                   position: "absolute",
                   top: "-6px",
                   bottom: "-6px",
-                  left: "-32px",
-                  right: "-32px",
-                  borderRadius: "18px",
+                  left: "-36px",
+                  width: "calc(50% + 36px)",
+                  transformOrigin: "100% 50%",
+                  transform: "translate3d(0, 0, -10px) rotateY(8deg)",
+                  borderRadius: "18px 0 0 18px",
                   background:
-                    "linear-gradient(90deg, #f39ebc 0%, #f9c2d6 6%, #e77aa1 48%, #c94e7c 50%, #e77aa1 52%, #f9c2d6 94%, #f39ebc 100%)",
-                  border: "2px solid #e67aa0",
-                  boxShadow: "0 28px 64px rgba(0, 0, 0, 0.65)",
-                  transform: "translateZ(-6px)",
+                    "linear-gradient(90deg, #f39ebc 0%, #f9c4d7 22%, #ec84a9 92%, #cc5480 100%)",
+                  borderTop: "2px solid #e67aa0",
+                  borderBottom: "2px solid #e67aa0",
+                  borderLeft: "2px solid #e67aa0",
+                  boxShadow: "0 20px 44px rgba(0,0,0,0.52)",
+                  zIndex: 0,
+                  pointerEvents: "none",
+                }}
+              />
+              {/* Right Pink Hardcover Board Wing extending right */}
+              <div
+                style={{
+                  position: "absolute",
+                  top: "-6px",
+                  bottom: "-6px",
+                  left: "50%",
+                  width: "calc(50% + 36px)",
+                  transformOrigin: "0% 50%",
+                  transform: "translate3d(0, 0, -10px) rotateY(-8deg)",
+                  borderRadius: "0 18px 18px 0",
+                  background:
+                    "linear-gradient(270deg, #f39ebc 0%, #f9c4d7 22%, #ec84a9 92%, #cc5480 100%)",
+                  borderTop: "2px solid #e67aa0",
+                  borderBottom: "2px solid #e67aa0",
+                  borderRight: "2px solid #e67aa0",
+                  boxShadow: "0 20px 44px rgba(0,0,0,0.52)",
                   zIndex: 0,
                   pointerEvents: "none",
                 }}
               />
 
-              {/* Staggered Cream Page Layers fanning out on the LEFT edge */}
-              {currentStep > 1 && (
-                <>
-                  <div
-                    style={{
-                      position: "absolute",
-                      top: "3px",
-                      bottom: "3px",
-                      left: "-18px",
-                      width: "28px",
-                      background: "#efe6d6",
-                      borderRadius: "10px 0 0 10px",
-                      border: "1px solid rgba(160,120,100,0.25)",
-                      transform: "translateZ(-4px)",
-                      zIndex: 1,
-                      pointerEvents: "none",
-                    }}
-                  />
-                  <div
-                    style={{
-                      position: "absolute",
-                      top: "2px",
-                      bottom: "2px",
-                      left: "-9px",
-                      width: "26px",
-                      background: "#faf4e8",
-                      borderRadius: "10px 0 0 10px",
-                      border: "1px solid rgba(160,120,100,0.25)",
-                      transform: "translateZ(-2px)",
-                      zIndex: 2,
-                      pointerEvents: "none",
-                    }}
-                  />
-                </>
+              {/* Fanned Cream Pages on LEFT edge */}
+              {leftFanCount >= 2 && (
+                <div
+                  style={{
+                    position: "absolute",
+                    top: "4px",
+                    bottom: "4px",
+                    left: "-19px",
+                    width: "calc(50% + 19px)",
+                    transformOrigin: "100% 50%",
+                    transform: "translate3d(0, 0, -7px) rotateY(8.3deg)",
+                    background: "#efe6d6",
+                    borderRadius: "10px 0 0 10px",
+                    border: "1px solid rgba(160,120,100,0.28)",
+                    zIndex: 1,
+                    pointerEvents: "none",
+                  }}
+                />
+              )}
+              {leftFanCount >= 1 && (
+                <div
+                  style={{
+                    position: "absolute",
+                    top: "2px",
+                    bottom: "2px",
+                    left: "-10px",
+                    width: "calc(50% + 10px)",
+                    transformOrigin: "100% 50%",
+                    transform: "translate3d(0, 0, -4px) rotateY(8.6deg)",
+                    background: "#faf4e8",
+                    borderRadius: "10px 0 0 10px",
+                    border: "1px solid rgba(160,120,100,0.24)",
+                    zIndex: 2,
+                    pointerEvents: "none",
+                  }}
+                />
               )}
 
-              {/* Staggered Cream Page Layers fanning out on the RIGHT edge */}
-              {currentStep < BOOK_PAGES.length && (
-                <>
-                  <div
-                    style={{
-                      position: "absolute",
-                      top: "5px",
-                      bottom: "5px",
-                      right: "-22px",
-                      width: "30px",
-                      background: "#e9decb",
-                      borderRadius: "0 10px 10px 0",
-                      border: "1px solid rgba(160,120,100,0.28)",
-                      transform: "translateZ(-4px)",
-                      zIndex: 1,
-                      pointerEvents: "none",
-                    }}
-                  />
-                  <div
-                    style={{
-                      position: "absolute",
-                      top: "3px",
-                      bottom: "3px",
-                      right: "-14px",
-                      width: "30px",
-                      background: "#f5edde",
-                      borderRadius: "0 10px 10px 0",
-                      border: "1px solid rgba(160,120,100,0.25)",
-                      transform: "translateZ(-2px)",
-                      zIndex: 2,
-                      pointerEvents: "none",
-                    }}
-                  />
-                  <div
-                    style={{
-                      position: "absolute",
-                      top: "1px",
-                      bottom: "1px",
-                      right: "-7px",
-                      width: "28px",
-                      background: "#fffaf0",
-                      borderRadius: "0 10px 10px 0",
-                      border: "1px solid rgba(160,120,100,0.22)",
-                      transform: "translateZ(-1px)",
-                      zIndex: 3,
-                      pointerEvents: "none",
-                    }}
-                  />
-                </>
+              {/* Fanned Stepped Cream Pages on RIGHT edge */}
+              {rightFanCount >= 3 && (
+                <div
+                  style={{
+                    position: "absolute",
+                    top: "6px",
+                    bottom: "6px",
+                    left: "50%",
+                    width: "calc(50% + 26px)",
+                    transformOrigin: "0% 50%",
+                    transform: "translate3d(0, 0, -8px) rotateY(-8.2deg)",
+                    background: "#e9decb",
+                    borderRadius: "0 10px 10px 0",
+                    border: "1px solid rgba(160,120,100,0.28)",
+                    zIndex: 1,
+                    pointerEvents: "none",
+                  }}
+                />
+              )}
+              {rightFanCount >= 2 && (
+                <div
+                  style={{
+                    position: "absolute",
+                    top: "4px",
+                    bottom: "4px",
+                    left: "50%",
+                    width: "calc(50% + 17px)",
+                    transformOrigin: "0% 50%",
+                    transform: "translate3d(0, 0, -5px) rotateY(-8.5deg)",
+                    background: "#f5edde",
+                    borderRadius: "0 10px 10px 0",
+                    border: "1px solid rgba(160,120,100,0.24)",
+                    zIndex: 2,
+                    pointerEvents: "none",
+                  }}
+                />
+              )}
+              {rightFanCount >= 1 && (
+                <div
+                  style={{
+                    position: "absolute",
+                    top: "2px",
+                    bottom: "2px",
+                    left: "50%",
+                    width: "calc(50% + 8px)",
+                    transformOrigin: "0% 50%",
+                    transform: "translate3d(0, 0, -2px) rotateY(-8.8deg)",
+                    background: "#fffaf0",
+                    borderRadius: "0 10px 10px 0",
+                    border: "1px solid rgba(160,120,100,0.22)",
+                    zIndex: 3,
+                    pointerEvents: "none",
+                  }}
+                />
               )}
             </>
           )}
 
-          {/* ================= STATIC LEFT SPREAD HALF ================= */}
+          {/* ================= STATIC LEFT SPREAD HALF (angled +9deg upright V-open) ================= */}
           {showOpenBase && !(currentStep === MAX_STEP && !backAnimating) && (
             <div
               onClick={goToPrev}
@@ -457,10 +548,11 @@ export const ScrapbookModal: React.FC<ScrapbookModalProps> = ({ onClose }) => {
                 left: 0,
                 width: "50%",
                 height: "100%",
+                transformOrigin: "100% 50%",
+                transform: "translate3d(0, 0, 0px) rotateY(9deg)",
                 background: "#fffaf2",
                 borderRadius: "10px 0 0 10px",
                 boxSizing: "border-box",
-                boxShadow: "0 10px 24px rgba(0,0,0,0.28)",
                 zIndex: 4,
                 cursor: currentStep > 0 ? "pointer" : "default",
               }}
@@ -473,7 +565,7 @@ export const ScrapbookModal: React.FC<ScrapbookModalProps> = ({ onClose }) => {
             </div>
           )}
 
-          {/* ================= STATIC RIGHT SPREAD HALF ================= */}
+          {/* ================= STATIC RIGHT SPREAD HALF (angled -9deg upright V-open) ================= */}
           {showOpenBase && !hideRightForBackClose && (
             <div
               onClick={goToNext}
@@ -484,10 +576,11 @@ export const ScrapbookModal: React.FC<ScrapbookModalProps> = ({ onClose }) => {
                 left: "50%",
                 width: "50%",
                 height: "100%",
+                transformOrigin: "0% 50%",
+                transform: "translate3d(0, 0, 0px) rotateY(-9deg)",
                 background: "#fffaf2",
                 borderRadius: "0 10px 10px 0",
                 boxSizing: "border-box",
-                boxShadow: "0 10px 24px rgba(0,0,0,0.28)",
                 zIndex: 4,
                 cursor: "pointer",
               }}
@@ -500,27 +593,29 @@ export const ScrapbookModal: React.FC<ScrapbookModalProps> = ({ onClose }) => {
             </div>
           )}
 
-          {/* Center 3D Spine Crease Shadow across Open Book */}
-          {isSpreadFullyOpen && (
+          {/* Center 3D Spine Crease Shadow */}
+          {showOpenWings && (
             <div
               style={{
                 position: "absolute",
                 top: 0,
                 bottom: 0,
-                left: "calc(50% - 20px)",
-                width: "40px",
+                left: "calc(50% - 16px)",
+                width: "32px",
                 background:
-                  "linear-gradient(90deg, transparent 0%, rgba(70,25,45,0.12) 38%, rgba(40,12,24,0.34) 50%, rgba(70,25,45,0.12) 62%, transparent 100%)",
-                transform: "translateZ(2px)",
+                  "linear-gradient(90deg, transparent 0%, rgba(70,25,45,0.14) 38%, rgba(36,10,22,0.36) 50%, rgba(70,25,45,0.14) 62%, transparent 100%)",
+                transform: "translate3d(0, 0, 3px)",
                 zIndex: 18,
                 pointerEvents: "none",
               }}
             />
           )}
 
-          {/* ================= ANIMATED 3D PAGE-TURN LEAF (Steps 1..6) ================= */}
+          {/* ================= GPU-ANIMATED 3D PAGE-TURN LEAF (Steps 1..6) ================= */}
           {pageFlip && (
             <div
+              key={pageFlip.id}
+              onAnimationEnd={() => finishPageFlip(pageFlip.toStep)}
               style={{
                 position: "absolute",
                 top: 0,
@@ -529,15 +624,10 @@ export const ScrapbookModal: React.FC<ScrapbookModalProps> = ({ onClose }) => {
                 height: "100%",
                 transformOrigin: "0% 50%",
                 transformStyle: "preserve-3d",
-                transform:
-                  pageFlip.dir === "next"
-                    ? pageFlipActive
-                      ? "translateZ(8px) rotateY(-180deg)"
-                      : "translateZ(8px) rotateY(0deg)"
-                    : pageFlipActive
-                      ? "translateZ(8px) rotateY(0deg)"
-                      : "translateZ(8px) rotateY(-180deg)",
-                transition: "transform 500ms cubic-bezier(0.32, 0.78, 0.25, 1)",
+                animation: `${
+                  pageFlip.dir === "next" ? "sbFlipNext" : "sbFlipPrev"
+                } 320ms cubic-bezier(0.22, 0.88, 0.32, 1) forwards`,
+                willChange: "transform",
                 zIndex: 28,
                 pointerEvents: "none",
               }}
@@ -586,9 +676,10 @@ export const ScrapbookModal: React.FC<ScrapbookModalProps> = ({ onClose }) => {
                 transformOrigin: "0% 50%",
                 transformStyle: "preserve-3d",
                 transform: backFlipped
-                  ? "translateZ(10px) rotateY(-180deg)"
-                  : "translateZ(2px) rotateY(0deg)",
-                transition: "transform 620ms cubic-bezier(0.28, 0.84, 0.32, 1)",
+                  ? "translate3d(0, 0, 8px) rotateY(-180deg)"
+                  : "translate3d(0, 0, 1px) rotateY(-9deg)",
+                transition: "transform 400ms cubic-bezier(0.22, 0.88, 0.32, 1)",
+                willChange: "transform",
                 zIndex: backCoverOnTop ? 45 : 10,
                 cursor: "pointer",
               }}
@@ -621,7 +712,7 @@ export const ScrapbookModal: React.FC<ScrapbookModalProps> = ({ onClose }) => {
                     "linear-gradient(270deg, #e7739a 0%, #f594b4 4%, #fdeaf0 10%, #fdeaf0 100%)",
                   borderRadius: "14px 4px 4px 14px",
                   border: "2.5px solid #e7739a",
-                  boxShadow: "0 20px 44px rgba(0,0,0,0.48)",
+                  boxShadow: "0 18px 38px rgba(0,0,0,0.44)",
                   overflow: "hidden",
                   display: "flex",
                   alignItems: "center",
@@ -635,6 +726,7 @@ export const ScrapbookModal: React.FC<ScrapbookModalProps> = ({ onClose }) => {
                   alt="Sampul Belakang Buku"
                   data-testid="scrapbook-back-img"
                   draggable={false}
+                  decoding="sync"
                   style={{
                     width: "100%",
                     height: "100%",
@@ -675,9 +767,10 @@ export const ScrapbookModal: React.FC<ScrapbookModalProps> = ({ onClose }) => {
                 transformOrigin: "0% 50%",
                 transformStyle: "preserve-3d",
                 transform: coverFlipped
-                  ? "translateZ(10px) rotateY(-180deg)"
-                  : "translateZ(6px) rotateY(0deg)",
-                transition: "transform 620ms cubic-bezier(0.28, 0.84, 0.32, 1)",
+                  ? "translate3d(0, 0, 8px) rotateY(-171deg)"
+                  : "translate3d(0, 0, 6px) rotateY(0deg)",
+                transition: "transform 400ms cubic-bezier(0.22, 0.88, 0.32, 1)",
+                willChange: "transform",
                 zIndex: 40,
                 cursor: currentStep === 0 ? "pointer" : "default",
               }}
@@ -692,7 +785,7 @@ export const ScrapbookModal: React.FC<ScrapbookModalProps> = ({ onClose }) => {
                     "linear-gradient(90deg, #e7739a 0%, #f594b4 4%, #fdeaf0 10%, #fdeaf0 100%)",
                   borderRadius: "4px 14px 14px 4px",
                   border: "2.5px solid #e7739a",
-                  boxShadow: "0 20px 44px rgba(0,0,0,0.48)",
+                  boxShadow: "0 18px 38px rgba(0,0,0,0.44)",
                   overflow: "hidden",
                   display: "flex",
                   alignItems: "center",
@@ -706,6 +799,7 @@ export const ScrapbookModal: React.FC<ScrapbookModalProps> = ({ onClose }) => {
                   alt="Sampul Depan Buku"
                   data-testid="scrapbook-cover-img"
                   draggable={false}
+                  decoding="sync"
                   style={{
                     width: "100%",
                     height: "100%",
@@ -787,7 +881,7 @@ export const ScrapbookModal: React.FC<ScrapbookModalProps> = ({ onClose }) => {
         </div>
       </div>
 
-      {/* Minimal Bottom Navigation Capsule (<  dots  >) matching Ref Image 3 */}
+      {/* Minimal Bottom Navigation Capsule (< dots >) matching Video & Image 1 */}
       <div
         style={{
           marginTop: "14px",
@@ -837,7 +931,7 @@ export const ScrapbookModal: React.FC<ScrapbookModalProps> = ({ onClose }) => {
                   currentStep === i
                     ? "#f88fb3"
                     : "rgba(255,255,255,0.34)",
-                transition: "all 220ms ease",
+                transition: "all 180ms ease",
               }}
             />
           ))}

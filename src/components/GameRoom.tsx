@@ -14,7 +14,7 @@ import {
   TV_CHANNELS,
 } from "../data/galleryData";
 import { PhotoModal } from "./PhotoModal";
-import { ScrapbookModal } from "./ScrapbookModal";
+import { preloadScrapbookAssets, ScrapbookModal } from "./ScrapbookModal";
 import { soundFx } from "../utils/soundFx";
 
 type InteractTarget =
@@ -678,6 +678,10 @@ export const GameRoom: React.FC<GameRoomProps> = ({
     } catch {
       // Ignore browser pointer lock restriction
     }
+  }, []);
+
+  useEffect(() => {
+    preloadScrapbookAssets();
   }, []);
 
   useEffect(() => {
